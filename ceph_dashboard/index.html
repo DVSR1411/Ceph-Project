@@ -1,0 +1,361 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Ceph Storage</title>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.2.3/dist/css/bootstrap.min.css" rel="stylesheet" integrity="sha384-rbsA2VBKQhggwzxH7pPCaAqO46MgnOM80zW1RWuH61DGLwZJEdK2Kadq2F9CUG65" crossorigin="anonymous">
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.10.5/font/bootstrap-icons.css" rel="stylesheet">
+  <style>
+    body { background: #f4f6fb; }
+    .brand-badge { background: #ff6b35; }
+    .bucket-item { cursor: pointer; }
+    .list-group-item.bucket-item.active { border-left: 4px solid #ff6b35; background: #fff4ef; color: #212529; font-weight: 600; border-color: #dee2e6; border-left-color: #ff6b35; }
+    .drop-zone { border: 2px dashed #adb5bd; border-radius: .75rem; cursor: pointer; transition: all .2s; background: #fff; }
+    .drop-zone.dragover { border-color: #ff6b35; background: #fff4ef; }
+    .file-scroll { max-height: 45vh; overflow-y: auto; }
+    #alertContainer { position: fixed; top: 70px; right: 20px; width: 360px; max-width: calc(100% - 40px); z-index: 2000; }
+    .btn-accent { background: #ff6b35; border-color: #ff6b35; color: #fff; }
+    .btn-accent:hover { background: #e55a25; border-color: #e55a25; color: #fff; }
+  </style>
+</head>
+<body>
+
+<nav class="navbar navbar-dark bg-dark shadow-sm">
+  <div class="container-fluid px-4">
+    <span class="navbar-brand mb-0 h1"><i class="bi bi-bucket-fill text-warning me-2"></i>Ceph Storage</span>
+    <span class="badge brand-badge rounded-pill">RGW</span>
+  </div>
+</nav>
+
+<!-- Alerts -->
+<div id="alertContainer"></div>
+
+<div class="container-fluid p-4">
+  <div class="row g-4">
+
+    <!-- Sidebar: Buckets -->
+    <div class="col-12 col-md-4 col-xl-3">
+      <div class="card shadow-sm border-0">
+        <div class="card-header bg-white fw-semibold">
+          <i class="bi bi-hdd-stack me-2"></i>Buckets
+        </div>
+        <div class="list-group list-group-flush" id="bucketList"></div>
+        <div class="card-footer bg-white">
+          <div class="input-group">
+            <input id="newBucketInput" type="text" class="form-control" placeholder="new-bucket-name" />
+            <button class="btn btn-accent" onclick="createBucket()"><i class="bi bi-plus-lg"></i></button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Main Panel -->
+    <div class="col-12 col-md-8 col-xl-9">
+
+      <div id="noBucket" class="card shadow-sm border-0 text-center text-muted py-5">
+        <div class="card-body">
+          <i class="bi bi-arrow-left-circle display-4"></i>
+          <p class="mt-3 mb-0">Select or create a bucket</p>
+        </div>
+      </div>
+
+      <div id="bucketPanel" style="display:none;">
+
+        <!-- Toolbar -->
+        <div class="card shadow-sm border-0 mb-4">
+          <div class="card-body d-flex flex-wrap align-items-center gap-2">
+            <h5 class="mb-0 me-auto">
+              <i class="bi bi-bucket text-warning me-2"></i><span id="activeBucketLabel" class="text-break"></span>
+            </h5>
+            <button class="btn btn-outline-secondary" onclick="loadFiles()"><i class="bi bi-arrow-clockwise me-1"></i>Refresh</button>
+            <button class="btn btn-accent" onclick="document.getElementById('fileInput').click()"><i class="bi bi-upload me-1"></i>Upload Files</button>
+            <button class="btn btn-danger" onclick="emptyBucket()"><i class="bi bi-trash3 me-1"></i>Empty Bucket</button>
+            <input type="file" id="fileInput" class="d-none" multiple onchange="uploadFiles(this.files)" />
+          </div>
+        </div>
+
+        <!-- Stats -->
+        <div class="row g-3 mb-4">
+          <div class="col-6">
+            <div class="card shadow-sm border-0 h-100">
+              <div class="card-body">
+                <div class="text-muted small text-uppercase">Objects</div>
+                <div class="fs-3 fw-bold" id="statCount">0</div>
+              </div>
+            </div>
+          </div>
+          <div class="col-6">
+            <div class="card shadow-sm border-0 h-100">
+              <div class="card-body">
+                <div class="text-muted small text-uppercase">Total size</div>
+                <div class="fs-3 fw-bold" id="statSize">0 B</div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Drop zone -->
+        <div class="drop-zone text-center p-4 mb-3" id="dropZone">
+          <i class="bi bi-cloud-arrow-up display-5 text-secondary"></i>
+          <div class="fw-semibold mt-2">Drop files here</div>
+          <div class="text-muted small">Supports any file type: pcap, zip, logs, images, etc.</div>
+        </div>
+
+        <div id="progressWrap" class="mb-3" style="display:none;">
+          <div class="progress" style="height:8px;">
+            <div id="progressFill" class="progress-bar progress-bar-striped progress-bar-animated bg-warning" style="width:0%"></div>
+          </div>
+          <div id="progressLabel" class="small text-muted mt-1"></div>
+        </div>
+
+        <!-- Files -->
+        <div class="card shadow-sm border-0">
+          <div class="card-header bg-white fw-semibold"><i class="bi bi-files me-2"></i>Files</div>
+          <div class="card-body p-0 file-scroll" id="fileList"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Confirm modal -->
+<div class="modal fade" id="confirmModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h5 class="modal-title"><i class="bi bi-exclamation-triangle-fill text-danger me-2"></i>Please confirm</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      <div class="modal-body" id="confirmBody"></div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
+        <button type="button" class="btn btn-danger" id="confirmOk">Confirm</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.2.3/dist/js/bootstrap.bundle.min.js" integrity="sha384-kenU1KFdBIe4zVF0s0G1M5b4hcpxyD9F7jL+jjXkk+Q2h455rYXK/7HAuoJl+0I4" crossorigin="anonymous"></script>
+<script>
+  const API = "";
+  let activeBucket = null;
+
+  // ── Helpers ────────────────────────────────────────────
+  function esc(s) {
+    return String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  }
+
+  function formatSize(bytes) {
+    if (bytes < 1024) return `${bytes} B`;
+    if (bytes < 1024 ** 2) return `${(bytes / 1024).toFixed(1)} KB`;
+    if (bytes < 1024 ** 3) return `${(bytes / 1024 ** 2).toFixed(1)} MB`;
+    return `${(bytes / 1024 ** 3).toFixed(1)} GB`;
+  }
+
+  // Bootstrap alert (type: success | danger | warning | info)
+  function showAlert(msg, type = "success") {
+    const icons = { success: "check-circle-fill", danger: "x-circle-fill", warning: "exclamation-triangle-fill", info: "info-circle-fill" };
+    const el = document.createElement("div");
+    el.className = `alert alert-${type} alert-dismissible fade show shadow`;
+    el.setAttribute("role", "alert");
+    el.innerHTML = `<i class="bi bi-${icons[type] || icons.info} me-2"></i><span></span>
+      <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>`;
+    el.querySelector("span").textContent = msg;
+    document.getElementById("alertContainer").appendChild(el);
+    setTimeout(() => bootstrap.Alert.getOrCreateInstance(el).close(), 4000);
+  }
+
+  function confirmDialog(message) {
+    return new Promise(resolve => {
+      const modalEl = document.getElementById("confirmModal");
+      const modal = bootstrap.Modal.getOrCreateInstance(modalEl);
+      document.getElementById("confirmBody").textContent = message;
+      let result = false;
+      const ok = document.getElementById("confirmOk");
+      const onOk = () => { result = true; modal.hide(); };
+      const onHidden = () => {
+        ok.removeEventListener("click", onOk);
+        modalEl.removeEventListener("hidden.bs.modal", onHidden);
+        resolve(result);
+      };
+      ok.addEventListener("click", onOk);
+      modalEl.addEventListener("hidden.bs.modal", onHidden);
+      modal.show();
+    });
+  }
+
+  async function request(url, opts) {
+    try {
+      const res = await fetch(url, opts);
+      let data = {};
+      try { data = await res.json(); } catch (_) {}
+      return { ok: res.ok, data };
+    } catch (e) {
+      return { ok: false, data: { error: "Network error: " + e.message } };
+    }
+  }
+
+  // ── Buckets ────────────────────────────────────────────
+  async function loadBuckets() {
+    const { ok, data } = await request(`${API}/buckets`);
+    if (!ok) { showAlert(data.error || "Failed to load buckets", "danger"); return; }
+    const list = document.getElementById("bucketList");
+    list.innerHTML = "";
+    const buckets = data.buckets || [];
+    if (!buckets.length) {
+      list.innerHTML = `<div class="list-group-item text-muted small">No buckets yet.</div>`;
+      return;
+    }
+    buckets.forEach(b => {
+      const item = document.createElement("div");
+      item.className = "list-group-item list-group-item-action bucket-item d-flex justify-content-between align-items-center" + (b === activeBucket ? " active" : "");
+      item.innerHTML = `<span class="text-break"><i class="bi bi-bucket me-2"></i>${esc(b)}</span>
+        <button class="btn btn-sm btn-outline-danger" title="Delete bucket"><i class="bi bi-x-lg"></i></button>`;
+      item.addEventListener("click", () => selectBucket(b));
+      item.querySelector("button").addEventListener("click", e => deleteBucket(b, e));
+      list.appendChild(item);
+    });
+  }
+
+  async function createBucket() {
+    const input = document.getElementById("newBucketInput");
+    const name = input.value.trim();
+    if (!name) { showAlert("Enter a bucket name first", "warning"); return; }
+    const { ok, data } = await request(`${API}/buckets/${encodeURIComponent(name)}`, { method: "POST" });
+    if (ok) { showAlert(data.message, "success"); input.value = ""; loadBuckets(); }
+    else showAlert(data.error || "Failed to create bucket", "danger");
+  }
+
+  async function deleteBucket(name, e) {
+    e.stopPropagation();
+    if (!await confirmDialog(`Permanently delete bucket "${name}" and all its objects? This cannot be undone.`)) return;
+    const { ok, data } = await request(`${API}/buckets/${encodeURIComponent(name)}`, { method: "DELETE" });
+    if (ok) {
+      showAlert(data.message, "success");
+      if (activeBucket === name) { activeBucket = null; showNoBucket(); }
+      loadBuckets();
+    } else showAlert(data.error || "Failed to delete bucket", "danger");
+  }
+
+  function selectBucket(name) {
+    activeBucket = name;
+    document.getElementById("activeBucketLabel").textContent = name;
+    document.getElementById("noBucket").style.display = "none";
+    document.getElementById("bucketPanel").style.display = "block";
+    loadBuckets();
+    loadFiles();
+  }
+
+  function showNoBucket() {
+    document.getElementById("noBucket").style.display = "block";
+    document.getElementById("bucketPanel").style.display = "none";
+  }
+
+  // ── Files ──────────────────────────────────────────────
+  async function loadFiles() {
+    if (!activeBucket) return;
+    const { ok, data } = await request(`${API}/files/${encodeURIComponent(activeBucket)}`);
+    const wrap = document.getElementById("fileList");
+    if (!ok) { showAlert(data.error || "Failed to load files", "danger"); return; }
+    const files = data.files || [];
+    document.getElementById("statCount").textContent = files.length;
+    document.getElementById("statSize").textContent = formatSize(files.reduce((s, f) => s + f.size, 0));
+    if (!files.length) {
+      wrap.innerHTML = `<div class="text-center text-muted p-4"><i class="bi bi-inbox display-6"></i><div class="mt-2">No files in this bucket yet.</div></div>`;
+      return;
+    }
+    wrap.innerHTML = `<table class="table table-hover align-middle mb-0">
+      <thead class="table-light"><tr><th>Name</th><th>Size</th><th class="text-end">Actions</th></tr></thead>
+      <tbody>${files.map((f, i) => `
+        <tr>
+          <td class="text-break"><i class="bi bi-file-earmark me-2 text-secondary"></i>${esc(f.key)}</td>
+          <td><span class="badge text-bg-light border">${formatSize(f.size)}</span></td>
+          <td class="text-end text-nowrap">
+            <button class="btn btn-sm btn-outline-primary" data-action="download" data-i="${i}"><i class="bi bi-download"></i></button>
+            <button class="btn btn-sm btn-outline-danger" data-action="delete" data-i="${i}"><i class="bi bi-trash3"></i></button>
+          </td>
+        </tr>`).join("")}
+      </tbody>
+    </table>`;
+    wrap.querySelectorAll("button[data-action]").forEach(btn => {
+      const key = files[btn.dataset.i].key;
+      btn.addEventListener("click", () => btn.dataset.action === "download" ? downloadFile(key) : deleteFile(key));
+    });
+  }
+
+  async function uploadFiles(files) {
+    if (!activeBucket || !files.length) return;
+    const bucket = activeBucket;
+    const wrap = document.getElementById("progressWrap");
+    const fill = document.getElementById("progressFill");
+    const label = document.getElementById("progressLabel");
+    wrap.style.display = "block";
+    let okCount = 0;
+
+    for (let i = 0; i < files.length; i++) {
+      const file = files[i];
+      label.textContent = `Uploading ${file.name} (${i + 1}/${files.length})...`;
+      fill.style.width = `${(i / files.length) * 100}%`;
+      const form = new FormData();
+      form.append("file", file);
+      const { ok, data } = await request(`${API}/upload/${encodeURIComponent(bucket)}`, { method: "POST", body: form });
+      if (ok) okCount++;
+      else showAlert(`${file.name}: ${data.error || "upload failed"}`, "danger");
+    }
+
+    fill.style.width = "100%";
+    label.textContent = `Done! ${okCount}/${files.length} file(s) uploaded.`;
+    if (okCount) showAlert(`${okCount} file(s) uploaded to ${bucket}`, "success");
+    setTimeout(() => { wrap.style.display = "none"; fill.style.width = "0%"; }, 2000);
+    document.getElementById("fileInput").value = "";
+    loadFiles();
+  }
+
+  async function downloadFile(key) {
+    try {
+      const res = await fetch(`${API}/download/${encodeURIComponent(activeBucket)}/${encodeURIComponent(key)}`);
+      if (!res.ok) { showAlert("Download failed", "danger"); return; }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url; a.download = key; a.click();
+      URL.revokeObjectURL(url);
+      showAlert(`Downloading ${key}`, "info");
+    } catch (e) {
+      showAlert("Download failed: " + e.message, "danger");
+    }
+  }
+
+  async function deleteFile(key) {
+    if (!await confirmDialog(`Delete "${key}"?`)) return;
+    const { ok, data } = await request(`${API}/files/${encodeURIComponent(activeBucket)}/${encodeURIComponent(key)}`, { method: "DELETE" });
+    if (ok) { showAlert(data.message, "success"); loadFiles(); }
+    else showAlert(data.error || "Failed to delete file", "danger");
+  }
+
+  async function emptyBucket() {
+    if (!activeBucket) return;
+    if (!await confirmDialog(`Delete ALL objects in bucket "${activeBucket}"? This cannot be undone.`)) return;
+    const { ok, data } = await request(`${API}/files/${encodeURIComponent(activeBucket)}`, { method: "DELETE" });
+    if (ok) { showAlert(data.message, "success"); loadFiles(); }
+    else showAlert(data.error || "Failed to empty bucket", "danger");
+  }
+
+  // ── Drag & Drop ────────────────────────────────────────
+  const dropZone = document.getElementById("dropZone");
+  dropZone.addEventListener("dragover", e => { e.preventDefault(); dropZone.classList.add("dragover"); });
+  dropZone.addEventListener("dragleave", () => dropZone.classList.remove("dragover"));
+  dropZone.addEventListener("drop", e => {
+    e.preventDefault();
+    dropZone.classList.remove("dragover");
+    uploadFiles(e.dataTransfer.files);
+  });
+  dropZone.addEventListener("click", () => document.getElementById("fileInput").click());
+
+  document.getElementById("newBucketInput").addEventListener("keydown", e => { if (e.key === "Enter") createBucket(); });
+
+  loadBuckets();
+</script>
+</body>
+</html>

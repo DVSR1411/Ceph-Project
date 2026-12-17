@@ -1,0 +1,66 @@
+# Helm chart: rook-ceph-cluster (the actual Ceph cluster + RGW + dashboard)
+# NOTE: The storage.nodes device names below are static fallbacks.
+# deploy_fixed.sh patches them at deploy-time with the actual loop partition
+# paths (e.g. /dev/loop0p1) assigned by losetup, so they stay correct across reboots.
+operatorNamespace: rook-ceph
+cephClusterSpec:
+  mon:
+    count: 3
+    allowMultiplePerNode: false
+  mgr:
+    count: 1
+    modules:
+      - name: pg_autoscaler
+        enabled: true
+  dashboard:
+    enabled: true
+    ssl: true
+  monitoring:
+    enabled: false
+  crashCollector:
+    disable: false
+  storage:
+    useAllNodes: false
+    useAllDevices: false
+    nodes:
+      - name: "rook-ceph-worker"
+        devices:
+          - name: "/dev/loop0p1"
+      - name: "rook-ceph-worker2"
+        devices:
+          - name: "/dev/loop1p1"
+      - name: "rook-ceph-worker3"
+        devices:
+          - name: "/dev/loop2p1"
+  resources:
+    mgr:
+      limits: {cpu: "1000m", memory: "1Gi"}
+      requests: {cpu: "500m", memory: "512Mi"}
+    mon:
+      limits: {cpu: "1000m", memory: "1Gi"}
+      requests: {cpu: "500m", memory: "512Mi"}
+    osd:
+      limits: {cpu: "2000m", memory: "4Gi"}
+      requests: {cpu: "500m", memory: "2Gi"}
+cephFileSystems: []
+cephBlockPools: []
+cephObjectStores:
+  - name: rgw-store
+    spec:
+      metadataPool:
+        replicated:
+          size: 2
+        failureDomain: host
+      dataPool:
+        replicated:
+          size: 2
+        failureDomain: host
+      preservePoolsOnDelete: false
+      gateway:
+        port: 80
+        instances: 1
+        resources:
+          limits: {cpu: "1000m", memory: "1Gi"}
+          requests: {cpu: "250m", memory: "256Mi"}
+    storageClass:
+      enabled: false
